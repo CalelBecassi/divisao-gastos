@@ -14,7 +14,9 @@ const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env
 export class ErroDeRede extends Error {}
 
 export async function chamar(funcao: string, codigo: string, args: object = {}): Promise<Estado> {
-  const { data, error } = await supabase.rpc(funcao, { p_codigo: codigo, ...args })
+  const { data, error } = await supabase
+    .rpc(funcao, { p_codigo: codigo, ...args })
+    .abortSignal(AbortSignal.timeout(12000)) // sinal fraco pode deixar o pedido pendurado para sempre
   if (!error) return data as Estado
   if (error.code === 'P0001') throw new Error(error.message)
   console.error(error)

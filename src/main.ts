@@ -71,7 +71,7 @@ async function fazer(funcao: string, args: object, certo?: string) {
 }
 
 function semRede(e: Error) {
-  app.innerHTML = `<main><div class="vazio"><h1>Sem conexão</h1><p>${h(e.message)}</p>
+  app.innerHTML = `<main><div class="vazio"><h1>Sem conexão</h1><p>${h(e.message)}</p><p class="suave">O app continua tentando sozinho.</p>
     <button class="botao" data-acao="recarregar">Tentar de novo</button></div></main>`
 }
 
@@ -288,16 +288,16 @@ function verConta(id: string) {
     `<p>${nome(c.pagador)} pagou <b class="num">${reais(c.total)}</b> em ${dia(c.data)}.</p>
     <ul class="lista">${c.partes
       .map((p) => {
-        const detalhe = p.no_acerto && !p.pago ? '<br><span class="suave">já entrou num Pix do Acerto</span>' : p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
+        const detalhe = p.no_acerto && !p.pago ? '<br><span class="suave">já entrou num Pix do Acerto</span>' : p.acerto ? '<br><span class="suave">quitada no acerto geral</span>' : p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
         const nomeValor = `<span class="nome">${nome(p.pessoa)}${detalhe}</span><span class="num">${reais(p.valor)}</span>`
         return ehParte(c, p)
-          ? `<li class="item"><label class="marca" style="flex:1"><input type="checkbox" data-parte="${p.pessoa}" ${p.pago ? 'checked' : ''} ${posso(c.pagador, p.pessoa) && !p.no_acerto ? '' : 'disabled'}>${nomeValor}</label></li>`
+          ? `<li class="item"><label class="marca" style="flex:1"><input type="checkbox" data-parte="${p.pessoa}" ${p.pago ? 'checked' : ''} ${posso(c.pagador, p.pessoa) && !p.no_acerto && !p.acerto ? '' : 'disabled'}>${nomeValor}</label></li>`
           : `<li class="item"><span class="nome">${nome(p.pessoa)}${detalhe || '<br><span class="suave">pagou a conta</span>'}</span><span class="num">${reais(p.valor)}</span></li>`
       })
       .join('')}</ul>
     <p class="suave">${dono ? `Marque quem já devolveu a parte para ${nome(c.pagador)}.` : `Já devolveu para ${nome(c.pagador)}? Marque a sua parte.`} O saldo de todos muda na hora.</p>
     ${dono && abertas(c).length > 1 && !abertas(c).some((p) => p.no_acerto) ? '<button class="botao largo" id="todos">Marcar todos como pagos</button>' : ''}
-    ${dono ? '<div class="acoes"><button class="botao leve" id="editar">Editar</button><button class="botao perigo" id="excluir">Excluir</button></div>' : ''}
+    ${dono ? `<div class="acoes"><button class="botao leve" id="editar">Editar</button><button class="botao perigo" id="excluir" ${pagas ? 'disabled' : ''}>Excluir</button></div>` : ''}
     ${dono && pagas ? '<p class="suave">Para mudar valores ou excluir, desfaça antes os pagamentos marcados.</p>' : ''}`,
     () => verConta(id),
   )
@@ -584,8 +584,11 @@ if (codigo) {
 
 async function iniciar() {
   await atualizar()
-  // Sem rede na abertura, o botão "Tentar de novo" recarrega a página.
-  if (!estado) return
+  while (!estado) {
+    if (!localStorage.getItem('codigo')) return // código recusado: a tela de entrada já está aberta
+    await new Promise((ok) => setTimeout(ok, 3000))
+    await atualizar()
+  }
   ouvir((estado as Estado).canal, () => estado && atualizar(), (ok) => {
     conectado = ok
     if (estado) desenhar()
