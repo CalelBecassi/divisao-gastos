@@ -21,12 +21,38 @@ const nome = (id: string) => h(estado!.pessoas.find((p) => p.id === id)?.nome ??
 /** Nas frases, a própria pessoa vira "você". */
 const quem = (id: string) => (id === estado!.eu ? 'você' : nome(id))
 const Quem = (id: string) => (id === estado!.eu ? 'Você' : nome(id))
-/** A barra do navegador acompanha o fundo do tema em uso. */
-const pintarBarra = () => {
-  document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = getComputedStyle(document.body).backgroundColor
+/**
+ * O topo é o céu da hora em que a pessoa abre o app: o sol nasce à esquerda, atravessa e se põe à direita.
+ * À noite, a lua faz o mesmo caminho. As cores de cada fase estão no CSS.
+ */
+function ceu() {
+  const agora = new Date()
+  const hora = agora.getHours() + agora.getMinutes() / 60
+  const fase = hora < 5 || hora >= 19.5 ? 'noite' : hora < 7.5 ? 'amanhecer' : hora < 16.5 ? 'dia' : 'entardecer'
+  const t = fase === 'noite' ? ((hora + 4.5) % 24) / 9.5 : (hora - 5) / 14.5
+  document.documentElement.dataset.ceu = fase
+  pintarBarra()
+  return `<div class="astro" aria-hidden="true"><i style="--x:${t.toFixed(3)};--y:${Math.sin(Math.PI * t).toFixed(3)}"></i></div>`
 }
-pintarBarra()
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', pintarBarra)
+/** A barra do navegador continua a cor do alto do céu. */
+const pintarBarra = () => {
+  document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = getComputedStyle(document.documentElement).getPropertyValue('--alto').trim()
+}
+
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+/** Lista em forma de diário: o dia à esquerda, o que aconteceu nele à direita. */
+function porDia(linhas: { data: string; html: string }[]) {
+  const datas = [...new Set(linhas.map((l) => l.data))]
+  return `<ol class="diario">${datas
+    .map((d) => {
+      const [, mes, n] = d.split('-').map(Number)
+      return `<li><p class="data"><b>${n}</b> ${d === hoje() ? 'hoje' : MESES[mes - 1]}</p><ul class="lista">${linhas
+        .filter((l) => l.data === d)
+        .map((l) => l.html)
+        .join('')}</ul></li>`
+    })
+    .join('')}</ol>`
+}
 const eu = () => estado!.pessoas.find((p) => p.id === estado!.eu)!
 /** O servidor aplica as mesmas regras; aqui é só para não mostrar botão que seria recusado. */
 const posso = (...donos: string[]) => estado!.admin || donos.includes(estado!.eu)
@@ -89,7 +115,7 @@ function entrada(erro = '') {
   if (folha.open) folha.close()
   estado = undefined
   localStorage.removeItem('codigo')
-  app.innerHTML = `<main><form class="vazio" style="justify-items:stretch"><h1>Divisão de gastos</h1>
+  app.innerHTML = `<header><h1>Divisão de gastos</h1>${ceu()}</header><main><form class="vazio" style="justify-items:stretch">
     <label class="campo">Seu código<input class="total" name="codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="200"></label>
     <p class="erro" role="alert">${h(erro)}</p><button class="botao">Entrar</button>
     <p class="suave">Cada pessoa tem o seu. Você também pode colar aqui o link que recebeu. Se não tiver, peça para quem organiza o grupo.</p></form></main>`
@@ -115,27 +141,18 @@ function desenhar() {
   const saldo = p.saldo
   document.title = e.nome
   const botaoAba = (a: typeof aba) =>
-    `<button data-acao="aba" data-id="${a}" ${a === aba ? 'aria-current="page"' : ''}>${ICONES[a]}<span>${a[0].toUpperCase() + a.slice(1)}</span></button>`
+    `<button data-acao="aba" data-id="${a}" ${a === aba ? 'aria-current="page"' : ''}>${a[0].toUpperCase() + a.slice(1)}</button>`
   app.innerHTML = `
     <header>
       <div class="linha-topo"><p>${h(e.nome)}</p>
         <button class="eu" data-acao="minha-conta">${h(p.nome)}</button></div>
       ${conectado ? '' : '<p class="sem-sinal">Sem conexão. Os valores podem estar desatualizados.</p>'}
-      <h1>${saldo ? `${saldo > 0 ? 'Você tem a receber' : 'Você deve'} <span class="num ${saldo > 0 ? 'recebe' : ''}">${reais(Math.abs(saldo))}</span>` : 'Você está <span>em dia</span>'}</h1>
+      <h1>${saldo ? `${saldo > 0 ? 'Você tem a receber' : 'Você deve'} <span class="num">${reais(Math.abs(saldo))}</span>` : 'Você está <span>em dia</span>'}</h1>
+      ${ceu()}
     </header>
+    <nav><div>${(['minhas', 'acerto', 'contas', 'pessoas'] as const).map(botaoAba).join('')}</div></nav>
     <main>${aba === 'minhas' ? abaMinhas(e) : aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>
-    <nav>${botaoAba('minhas')}${botaoAba('acerto')}
-      ${e.pessoas.length > 1 ? `<button class="nova" data-acao="nova-conta" aria-label="Nova conta">${ICONES.nova}</button>` : ''}
-      ${botaoAba('contas')}${botaoAba('pessoas')}</nav>`
-}
-
-const icone = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`
-const ICONES = {
-  minhas: icone('M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20.5c.6-4 3.6-6 7.500-6s6.900 2 7.500 6'),
-  acerto: icone('M4 8.500h15M15 4.500l4 4-4 4M20 15.500H5M9 11.500l-4 4 4 4'),
-  contas: icone('M6 3.500h12v17l-3-2-3 2-3-2-3 2zM9.500 8.500h5M9.500 12.500h5'),
-  pessoas: icone('M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7ZM2.500 19.500c.5-3.500 3-5.300 6.500-5.300s6 1.800 6.500 5.300M15.500 4.300a3.500 3.500 0 0 1 0 6.400M18 14.700c2 .8 3.200 2.400 3.500 4.800'),
-  nova: icone('M12 5v14M5 12h14'),
+    ${e.pessoas.length > 1 ? '<div class="nova"><button class="botao" data-acao="nova-conta">Nova conta</button></div>' : ''}`
 }
 
 /** Contas abertas na aba Minhas, para continuarem abertas quando a tela é redesenhada. */
@@ -155,25 +172,25 @@ function abaMinhas(e: Estado) {
   const porConta = (xs: typeof partes) => [...new Set(xs.map((x) => x.c))].map((c) => ({ c, xs: xs.filter((x) => x.c === c) }))
   const baixa = (x: (typeof partes)[0], texto: string) =>
     `<button class="botao leve curto" data-acao="baixar" data-id="${x.c.id}" data-pessoa="${x.p.pessoa}">${texto}</button>`
-  const secao = (titulo: string, xs: typeof partes, linhas: string[]) =>
-    xs.length ? `<section><h2>${titulo}: <span class="num">${reais(soma(xs))}</span></h2><ul class="lista">${linhas.join('')}</ul></section>` : ''
+  const secao = (titulo: string, xs: typeof partes, linhas: { data: string; html: string }[]) =>
+    xs.length ? `<section><h2>${titulo}: <span class="num">${reais(soma(xs))}</span></h2>${porDia(linhas)}</section>` : ''
 
   return `${secao(
     'Você deve',
     devo,
     devo.map(
-      (x) => `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
-        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${nome(x.c.pagador)}, ${dia(x.c.data)}</span></button>${baixa(x, 'Já paguei')}</li>`,
+      (x) => ({ data: x.c.data, html: `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
+        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${nome(x.c.pagador)}</span></button>${baixa(x, 'Já paguei')}</li>` }),
     ),
   )}
     ${secao(
       'Devem para você',
       recebo,
       porConta(recebo).map(
-        ({ c, xs }) => `<li><details data-conta="${c.id}" ${expandidas.has(c.id) ? 'open' : ''}>
-          <summary class="item"><span><b>${h(c.descricao)}</b><br><span class="suave">${dia(c.data)}, ${xs.length === 1 ? '1 pessoa deve' : `${xs.length} pessoas devem`}</span></span><span class="num">${reais(soma(xs))}</span></summary>
+        ({ c, xs }) => ({ data: c.data, html: `<li><details data-conta="${c.id}" ${expandidas.has(c.id) ? 'open' : ''}>
+          <summary class="item"><span><b>${h(c.descricao)}</b><br><span class="suave">${xs.length === 1 ? '1 pessoa deve' : `${xs.length} pessoas devem`}</span></span><span class="num">${reais(soma(xs))}</span></summary>
           <ul class="dentro-conta">${xs.map((x) => `<li class="item"><span>${nome(x.p.pessoa)}<br><b class="num">${reais(x.p.valor)}</b></span>${baixa(x, 'Já recebi')}</li>`).join('')}
-          <li><button class="item" data-acao="ver-conta" data-id="${c.id}"><span class="link">Ver conta completa</span></button></li></ul></details></li>`,
+          <li><button class="item" data-acao="ver-conta" data-id="${c.id}"><span class="link">Ver conta completa</span></button></li></ul></details></li>` }),
       ),
     )}
     ${
@@ -204,7 +221,7 @@ function abaAcerto(e: Estado) {
   const quemPaga = pix.length
     ? `<section><h2>Quem paga quem</h2><ul class="lista">${ordenados
         .map(
-          (x) => `<li class="item"><span>${Quem(x.de)} paga ${quem(x.para)}<br><b class="num">${reais(x.valor)}</b></span>
+          (x) => `<li class="trajeto"><p><b>${Quem(x.de)}</b><span class="linha"><span class="num" aria-label="paga ${reais(x.valor)} para">${reais(x.valor)}</span></span><b>${quem(x.para)}</b></p>
           ${posso(x.de, x.para) ? `<button class="botao leve curto" data-acao="pagar" data-de="${x.de}" data-para="${x.para}" data-valor="${x.valor}">Marcar pago</button>` : ''}</li>`,
         )
         .join('')}</ul>
@@ -258,14 +275,13 @@ function abaContas(e: Estado) {
   if (!e.contas.length)
     return '<div class="vazio"><h2>Nenhuma conta ainda</h2><p>Pagou o mercado, o bar ou a gasolina? Lance aqui e escolha quem divide.</p></div>'
   const total = e.contas.reduce((s, c) => s + c.total, 0)
-  return `<section><h2>Total gasto: <span class="num">${reais(total)}</span></h2><ul class="lista">${e.contas
+  return `<section><h2>Total gasto: <span class="num">${reais(total)}</span></h2>${porDia(e.contas
     .map((c) => {
       const n = abertas(c).length
-      return `<li><button class="item" data-acao="ver-conta" data-id="${c.id}">
-        <span><b>${h(c.descricao)}</b><br><span class="suave">${Quem(c.pagador)} pagou, ${dia(c.data)}</span></span>
-        <span class="num">${reais(c.total)}<span class="suave">${n ? `${n} em aberto` : 'quitada'}</span></span></button></li>`
-    })
-    .join('')}</ul></section>`
+      return { data: c.data, html: `<li><button class="item" data-acao="ver-conta" data-id="${c.id}">
+        <span><b>${h(c.descricao)}</b><br><span class="suave">${Quem(c.pagador)} pagou</span></span>
+        <span class="num">${reais(c.total)}<span class="suave">${n ? `${n} em aberto` : 'quitada'}</span></span></button></li>` }
+    }))}</section>`
 }
 
 function abaPessoas(e: Estado) {
