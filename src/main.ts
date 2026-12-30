@@ -18,6 +18,10 @@ let redesenharFolha: (() => void) | undefined
 
 const h = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const nome = (id: string) => h(estado!.pessoas.find((p) => p.id === id)?.nome ?? '?')
+/** Cada pessoa tem uma cor de fitinha, pela ordem de entrada no grupo. */
+const CORES = ['#ffcb05', '#ff7bac', '#2fc26e', '#4fb8ff', '#ff8a1f', '#b79bff', '#ff6b5e', '#1fcfc4', '#c3e62e', '#c5cde0']
+const cor = (id: string) => `--cor:${CORES[Math.max(0, estado!.pessoas.findIndex((p) => p.id === id)) % CORES.length]}`
+const fita = (id: string) => `<span class="fita" style="${cor(id)}">${nome(id)}</span>`
 const eu = () => estado!.pessoas.find((p) => p.id === estado!.eu)!
 /** O servidor aplica as mesmas regras; aqui é só para não mostrar botão que seria recusado. */
 const posso = (...donos: string[]) => estado!.admin || donos.includes(estado!.eu)
@@ -80,7 +84,8 @@ function entrada(erro = '') {
   if (folha.open) folha.close()
   estado = undefined
   localStorage.removeItem('codigo')
-  app.innerHTML = `<main><form class="vazio" style="justify-items:stretch"><h1>Divisão de gastos</h1>
+  app.innerHTML = `<div class="penca" aria-hidden="true">${CORES.map((c) => `<i style="--cor:${c}"></i>`).join('')}</div>
+    <main><form class="vazio" style="justify-items:stretch"><h1>Divisão de gastos</h1>
     <label class="campo">Seu código<input class="total" name="codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="200"></label>
     <p class="erro" role="alert">${h(erro)}</p><button class="botao">Entrar</button>
     <p class="suave">Cada pessoa tem o seu. Você também pode colar aqui o link que recebeu. Se não tiver, peça para quem organiza o grupo.</p></form></main>`
@@ -100,23 +105,27 @@ function entrada(erro = '') {
 
 // ---------- Tela principal ----------
 
-function desenhar() {
+function desenhar(trocouAba = false) {
   const e = estado!
   const p = eu()
   const saldo = p.saldo
   document.title = e.nome
+  const minhaCor = CORES[e.pessoas.indexOf(p) % CORES.length]
+  document.documentElement.style.setProperty('--minha', minhaCor)
+  document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = minhaCor
+  const botaoAba = (a: typeof aba) =>
+    `<button data-acao="aba" data-id="${a}" ${a === aba ? 'aria-current="page"' : ''}><span>${a[0].toUpperCase() + a.slice(1)}</span></button>`
   app.innerHTML = `
     <header><div>
-      <div class="linha-topo"><h1>${h(e.nome)}</h1>
+      <div class="linha-topo"><p class="grupo">${h(e.nome)}</p>
         <button class="eu" data-acao="minha-conta">${h(p.nome)}</button></div>
       ${conectado ? '' : '<p class="sem-sinal">Sem conexão. Os valores podem estar desatualizados.</p>'}
-      <div class="resumo"><span>${saldo > 0 ? 'Você tem a receber' : saldo < 0 ? 'Você deve' : 'Você está em dia'}</span><strong class="num">${reais(Math.abs(saldo))}</strong></div>
-      <nav>${(['minhas', 'acerto', 'contas', 'pessoas'] as const)
-        .map((a) => `<button data-acao="aba" data-id="${a}" ${a === aba ? 'aria-current="page"' : ''}>${a[0].toUpperCase() + a.slice(1)}</button>`)
-        .join('')}</nav>
+      <h1>${saldo ? `${saldo > 0 ? 'Você tem a receber' : 'Você deve'} <span class="num">${reais(Math.abs(saldo))}</span>` : 'Você está em dia'}</h1>
     </div></header>
-    <main>${aba === 'minhas' ? abaMinhas(e) : aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>
-    ${aba !== 'pessoas' && e.pessoas.length > 1 ? '<button class="botao nova" data-acao="nova-conta">Nova conta</button>' : ''}`
+    <nav><div>${botaoAba('minhas')}${botaoAba('acerto')}
+      ${e.pessoas.length > 1 ? '<button class="nova" data-acao="nova-conta">Nova conta</button>' : ''}
+      ${botaoAba('contas')}${botaoAba('pessoas')}</div></nav>
+    <main ${trocouAba ? 'class="entra"' : ''}>${aba === 'minhas' ? abaMinhas(e) : aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>`
 }
 
 /** Contas abertas na aba Minhas, para continuarem abertas quando a tela é redesenhada. */
@@ -144,7 +153,7 @@ function abaMinhas(e: Estado) {
     devo,
     devo.map(
       (x) => `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
-        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${nome(x.c.pagador)}, ${dia(x.c.data)}</span></button>${baixa(x, 'Já paguei')}</li>`,
+        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${fita(x.c.pagador)} ${dia(x.c.data)}</span></button>${baixa(x, 'Já paguei')}</li>`,
     ),
   )}
     ${secao(
@@ -153,7 +162,7 @@ function abaMinhas(e: Estado) {
       porConta(recebo).map(
         ({ c, xs }) => `<li><details data-conta="${c.id}" ${expandidas.has(c.id) ? 'open' : ''}>
           <summary class="item"><span><b>${h(c.descricao)}</b><br><span class="suave">${dia(c.data)}, ${xs.length === 1 ? '1 pessoa deve' : `${xs.length} pessoas devem`}</span></span><span class="num">${reais(soma(xs))}</span></summary>
-          <ul class="dentro-conta">${xs.map((x) => `<li class="item"><span>${nome(x.p.pessoa)}<br><b class="num">${reais(x.p.valor)}</b></span>${baixa(x, 'Já recebi')}</li>`).join('')}
+          <ul class="dentro-conta">${xs.map((x) => `<li class="item"><span>${fita(x.p.pessoa)}<br><b class="num">${reais(x.p.valor)}</b></span>${baixa(x, 'Já recebi')}</li>`).join('')}
           <li><button class="item" data-acao="ver-conta" data-id="${c.id}"><span class="link">Ver conta completa</span></button></li></ul></details></li>`,
       ),
     )}
@@ -185,7 +194,8 @@ function abaAcerto(e: Estado) {
   const quemPaga = pix.length
     ? `<section><h2>Quem paga quem</h2><ul class="lista">${ordenados
         .map(
-          (x) => `<li class="item"><span><b>${nome(x.de)}</b> paga <b>${nome(x.para)}</b><br><span class="num">${reais(x.valor)}</span></span>
+          (x) => `<li class="pix"><div class="laco"><span class="fita" style="${cor(x.de)}">${nome(x.de)}</span><span class="no">paga</span><span class="fita" style="${cor(x.para)}">${nome(x.para)}</span></div>
+          <span class="num">${reais(x.valor)}</span>
           ${posso(x.de, x.para) ? `<button class="botao leve curto" data-acao="pagar" data-de="${x.de}" data-para="${x.para}" data-valor="${x.valor}">Marcar pago</button>` : ''}</li>`,
         )
         .join('')}</ul>
@@ -199,16 +209,26 @@ function abaAcerto(e: Estado) {
          <p>${e.contas.length ? 'Ninguém deve nada no momento.' : 'Lance a primeira conta e os saldos aparecem aqui.'}</p></div>`
 
   return `${quemPaga}
-    <section><h2>Saldo de cada um</h2><ul class="lista">${e.pessoas
-      .map((p) => `<li><button class="item" data-acao="ver-pessoa" data-id="${p.id}"><b>${h(p.nome)}</b>${saldoHtml(p.saldo)}</button></li>`)
-      .join('')}</ul></section>
+    <section><h2>Saldo de cada um</h2>${varal(e)}</section>
     ${historico(e)}`
+}
+
+/** Quem recebe estende a fita para a direita; quem paga, para a esquerda. O comprimento é o valor. */
+function varal(e: Estado) {
+  const maior = Math.max(1, ...e.pessoas.map((p) => Math.abs(p.saldo)))
+  return `<ul class="varal">${[...e.pessoas]
+    .sort((a, b) => b.saldo - a.saldo)
+    .map(
+      (p) => `<li><button class="${p.saldo > 0 ? 'direita' : p.saldo < 0 ? 'esquerda' : 'zero'}" data-acao="ver-pessoa" data-id="${p.id}" style="${cor(p.id)};--t:${Math.abs(p.saldo) / maior}">
+        <span class="quem"><b>${h(p.nome)}</b> <span class="suave num">${p.saldo > 0 ? `recebe ${reais(p.saldo)}` : p.saldo < 0 ? `paga ${reais(-p.saldo)}` : 'em dia'}</span></span><i></i></button></li>`,
+    )
+    .join('')}</ul>`
 }
 
 const saldoHtml = (s: number) =>
   s === 0
     ? '<span class="suave">em dia</span>'
-    : `<span class="num ${s > 0 ? 'recebe' : 'deve'}">${reais(Math.abs(s))}<span class="suave">${s > 0 ? 'a receber' : 'a pagar'}</span></span>`
+    : `<span class="saldo num">${reais(Math.abs(s))} ${s > 0 ? 'a receber' : 'a pagar'}</span>`
 
 function historico(e: Estado) {
   const soltas = e.transferencias.filter((t) => !t.acerto)
@@ -239,7 +259,7 @@ function abaContas(e: Estado) {
     .map((c) => {
       const n = abertas(c).length
       return `<li><button class="item" data-acao="ver-conta" data-id="${c.id}">
-        <span><b>${h(c.descricao)}</b><br><span class="suave">${dia(c.data)}, ${nome(c.pagador)} pagou</span></span>
+        <span><b>${h(c.descricao)}</b><br><span class="suave">${fita(c.pagador)} pagou, ${dia(c.data)}</span></span>
         <span class="num">${reais(c.total)}<span class="suave">${n ? `${n} em aberto` : 'quitada'}</span></span></button></li>`
     })
     .join('')}</ul></section>`
@@ -247,8 +267,8 @@ function abaContas(e: Estado) {
 
 function abaPessoas(e: Estado) {
   return `<section><h2>Quem está no grupo</h2>
-    ${e.pessoas.length ? `<ul class="lista">${e.pessoas
-      .map((p) => `<li class="item"><b>${h(p.nome)}${p.id === e.eu ? ' (você)' : ''}</b>${e.admin ? `<button class="botao leve curto" data-acao="editar-pessoa" data-id="${p.id}">Ver acesso</button>` : ''}</li>`)
+    ${e.pessoas.length ? `<ul class="mural">${e.pessoas
+      .map((p) => `<li><span class="fita" style="${cor(p.id)}">${h(p.nome)}${p.id === e.eu ? ' (você)' : ''}</span>${e.admin ? `<button class="botao leve curto" data-acao="editar-pessoa" data-id="${p.id}">Ver acesso</button>` : ''}</li>`)
       .join('')}</ul>` : '<p class="suave">Ninguém cadastrado ainda.</p>'}</section>
     ${e.admin ? `<button class="botao largo" data-acao="nova-pessoa">Adicionar pessoa</button>
     <p class="suave">Em "Ver acesso" fica o link de cada um. Quem entra por ele só mexe no que é seu. Você organiza o grupo e pode corrigir tudo.</p>` : ''}`
@@ -286,7 +306,7 @@ function verConta(id: string) {
   const pagas = c.partes.some((p) => ehParte(c, p) && p.pago)
   abrir(
     h(c.descricao),
-    `<p>${nome(c.pagador)} pagou <b class="num">${reais(c.total)}</b> em ${dia(c.data)}.</p>
+    `<p>${fita(c.pagador)} pagou <b class="num">${reais(c.total)}</b> em ${dia(c.data)}.</p>
     <ul class="lista">${c.partes
       .map((p) => {
         const detalhe = p.no_acerto && !p.pago ? '<br><span class="suave">já entrou num Pix do Acerto</span>' : p.acerto ? '<br><span class="suave">quitada no acerto geral</span>' : p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
@@ -403,11 +423,11 @@ function formConta(c?: Conta) {
       </div>
       <div><h2>Quem participa</h2>
         <p class="suave" style="margin:4px 0 8px">Em "Individual" vai o que a pessoa consumiu sozinha, como as bebidas. O resto é dividido por igual.</p>
-        <ul class="lista">${e.pessoas
+        <ul class="mural">${e.pessoas
           .map((p) => {
             const x = c?.partes.find((y) => y.pessoa === p.id)
             const dentro = !c || !!x
-            return `<li class="pessoa" data-pessoa="${p.id}">
+            return `<li class="pessoa" data-pessoa="${p.id}" style="${cor(p.id)}">
               <label class="marca"><input type="checkbox" name="dentro" ${dentro ? 'checked' : ''}><span class="nome">${h(p.nome)}</span><b class="num valor"></b></label>
               <div class="extra"><label class="marca"><input type="checkbox" name="rateia" ${x && !x.rateia ? '' : 'checked'}>Divide o resto</label>
               <label class="campo">Individual<input class="num" name="proprio" inputmode="numeric" autocomplete="off" placeholder="0,00" value="${mostrar(x?.proprio ?? 0)}"></label></div></li>`
@@ -514,7 +534,7 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
   fechar,
   aba: (d) => {
     aba = d.id as typeof aba
-    desenhar()
+    desenhar(true)
     scrollTo(0, 0)
   },
   'nova-conta': () => formConta(),
