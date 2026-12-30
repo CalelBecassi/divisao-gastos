@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import type { Pagamento, Parte } from './calculo'
 
 export type Pessoa = { id: string; nome: string; saldo: number; codigo?: string }
-export type ParteSalva = Parte & { pago: boolean; acerto: string | null }
+export type ParteSalva = Parte & { pago: boolean; acerto: string | null; no_acerto: boolean }
 export type Conta = { id: string; descricao: string; data: string; pagador: string; total: number; partes: ParteSalva[] }
 export type Transferencia = Pagamento & { id: string; acerto: string | null; em_bloco: boolean; feita_em: string }
 export type Estado = { nome: string; versao: number; canal: string; eu: string; admin: boolean; pessoas: Pessoa[]; contas: Conta[]; transferencias: Transferencia[] }

@@ -121,11 +121,12 @@ function desenhar() {
 /** Só o que envolve a pessoa, conta por conta. */
 function abaMinhas(e: Estado) {
   const partes = e.contas.flatMap((c) => abertas(c).map((p) => ({ c, p })))
-  const devo = partes.filter((x) => x.p.pessoa === e.eu)
-  const recebo = partes.filter((x) => x.c.pagador === e.eu)
-  // Pix do acerto ainda não quitaram conta nenhuma, então abatem a soma das listas.
+  const devo = partes.filter((x) => x.p.pessoa === e.eu && !x.p.no_acerto)
+  const recebo = partes.filter((x) => x.c.pagador === e.eu && !x.p.no_acerto)
+  // Já entraram num Pix do Acerto: marcar de novo descontaria duas vezes.
+  const noAcerto = partes.filter((x) => (x.p.pessoa === e.eu || x.c.pagador === e.eu) && x.p.no_acerto)
   const pix = e.transferencias.filter((t) => !t.acerto && (t.de === e.eu || t.para === e.eu))
-  if (!devo.length && !recebo.length && !pix.length)
+  if (!devo.length && !recebo.length && !pix.length && !noAcerto.length)
     return '<div class="vazio"><h2>Nenhuma pendência sua</h2><p>Você não deve nada e ninguém deve nada para você.</p></div>'
   const lista = (titulo: string, xs: typeof partes, quem: (x: (typeof partes)[0]) => string, botao: string) =>
     xs.length
@@ -140,13 +141,19 @@ function abaMinhas(e: Estado) {
   return `${lista('Você deve', devo, (x) => `para ${nome(x.c.pagador)}`, 'Já paguei')}
     ${lista('Devem para você', recebo, (x) => nome(x.p.pessoa), 'Já recebi')}
     ${
-      pix.length
-        ? `<section><h2>Pix já registrados no Acerto</h2><ul class="lista">${pix
-            .map((t) => `<li class="item"><span>${t.de === e.eu ? `Você pagou ${nome(t.para)}` : `${nome(t.de)} pagou você`}</span><span class="num">${reais(t.valor)}</span></li>`)
-            .join('')}</ul><p class="suave nota">Eles já entram no seu saldo lá em cima. As contas só saem daqui quando o acerto do grupo fechar.</p></section>`
+      pix.length || noAcerto.length
+        ? `<section><h2>Em andamento no Acerto</h2><ul class="lista">
+          ${pix.map((t) => `<li class="item"><span>${t.de === e.eu ? `Você pagou ${nome(t.para)}` : `${nome(t.de)} pagou você`}</span><span class="num">${reais(t.valor)}</span></li>`).join('')}
+          ${noAcerto
+            .map(
+              (x) => `<li><button class="item" data-acao="ver-conta" data-id="${x.c.id}"><span><b>${h(x.c.descricao)}</b><br>
+              <span class="suave">${x.p.pessoa === e.eu ? `sua parte, para ${nome(x.c.pagador)}` : `parte de ${nome(x.p.pessoa)}`}</span></span><span class="num">${reais(x.p.valor)}</span></button></li>`,
+            )
+            .join('')}</ul>
+          <p class="suave nota">Os Pix registrados já consideram estas contas, então elas não podem ser marcadas de novo. Saem daqui quando o acerto do grupo fechar. Se ainda faltar algo, aparece na aba Acerto.</p></section>`
         : ''
     }
-    ${devo.length || recebo.length ? '<p class="suave">Prefere resolver tudo de uma vez? A aba Acerto junta as contas em menos Pix. Use um jeito ou o outro para a mesma dívida.</p>' : ''}`
+    ${devo.length || recebo.length ? '<p class="suave">Prefere resolver tudo de uma vez? A aba Acerto junta as contas em menos Pix.</p>' : ''}`
 }
 
 function abaAcerto(e: Estado) {
@@ -165,7 +172,7 @@ function abaAcerto(e: Estado) {
           ${posso(x.de, x.para) ? `<button class="botao leve curto" data-acao="pagar" data-de="${x.de}" data-para="${x.para}" data-valor="${x.valor}">Marcar pago</button>` : ''}</li>`,
         )
         .join('')}</ul>
-        <p class="suave nota">Já juntei todas as contas em aberto no menor número de Pix. Pagou só uma conta específica? Marque dentro dela, na aba Contas, e não aqui.</p></section>
+        <p class="suave nota">Já juntei todas as contas em aberto no menor número de Pix. Pagou só uma conta específica? Marque na aba Minhas.</p></section>
         ${meus.length ? '<button class="botao largo" data-acao="acertar-meu">Acertar tudo que é meu</button>' : ''}
         ${e.admin ? '<button class="botao leve largo" data-acao="acertar-tudo">Acertar tudo do grupo</button>' : ''}`
     : temAberto
@@ -265,15 +272,15 @@ function verConta(id: string) {
     `<p>${nome(c.pagador)} pagou <b class="num">${reais(c.total)}</b> em ${dia(c.data)}.</p>
     <ul class="lista">${c.partes
       .map((p) => {
-        const detalhe = p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
+        const detalhe = p.no_acerto && !p.pago ? '<br><span class="suave">já entrou num Pix do Acerto</span>' : p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
         const nomeValor = `<span class="nome">${nome(p.pessoa)}${detalhe}</span><span class="num">${reais(p.valor)}</span>`
         return ehParte(c, p)
-          ? `<li class="item"><label class="marca" style="flex:1"><input type="checkbox" data-parte="${p.pessoa}" ${p.pago ? 'checked' : ''} ${posso(c.pagador, p.pessoa) ? '' : 'disabled'}>${nomeValor}</label></li>`
+          ? `<li class="item"><label class="marca" style="flex:1"><input type="checkbox" data-parte="${p.pessoa}" ${p.pago ? 'checked' : ''} ${posso(c.pagador, p.pessoa) && !p.no_acerto ? '' : 'disabled'}>${nomeValor}</label></li>`
           : `<li class="item"><span class="nome">${nome(p.pessoa)}${detalhe || '<br><span class="suave">pagou a conta</span>'}</span><span class="num">${reais(p.valor)}</span></li>`
       })
       .join('')}</ul>
     <p class="suave">${dono ? `Marque quem já devolveu a parte para ${nome(c.pagador)}.` : `Já devolveu para ${nome(c.pagador)}? Marque a sua parte.`} O saldo de todos muda na hora.</p>
-    ${dono && abertas(c).length > 1 ? '<button class="botao largo" id="todos">Marcar todos como pagos</button>' : ''}
+    ${dono && abertas(c).length > 1 && !abertas(c).some((p) => p.no_acerto) ? '<button class="botao largo" id="todos">Marcar todos como pagos</button>' : ''}
     ${dono ? '<div class="acoes"><button class="botao leve" id="editar">Editar</button><button class="botao perigo" id="excluir">Excluir</button></div>' : ''}
     ${dono && pagas ? '<p class="suave">Para mudar valores ou excluir, desfaça antes os pagamentos marcados.</p>' : ''}`,
     () => verConta(id),
