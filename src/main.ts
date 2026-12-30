@@ -121,7 +121,7 @@ function desenhar() {
       <div class="linha-topo"><p>${h(e.nome)}</p>
         <button class="eu" data-acao="minha-conta">${h(p.nome)}</button></div>
       ${conectado ? '' : '<p class="sem-sinal">Sem conexão. Os valores podem estar desatualizados.</p>'}
-      <h1>${saldo ? `${saldo > 0 ? 'Você tem a receber' : 'Você deve'} <span class="num ${saldo > 0 ? 'recebe' : ''}">${reais(Math.abs(saldo))}</span>` : '<span>Em dia</span> Você não deve nada e ninguém deve para você'}</h1>
+      <h1>${saldo ? `${saldo > 0 ? 'Você tem a receber' : 'Você deve'} <span class="num ${saldo > 0 ? 'recebe' : ''}">${reais(Math.abs(saldo))}</span>` : 'Você está <span>em dia</span>'}</h1>
     </header>
     <main>${aba === 'minhas' ? abaMinhas(e) : aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>
     <nav>${botaoAba('minhas')}${botaoAba('acerto')}
