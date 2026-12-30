@@ -1,0 +1,33 @@
+import { createClient } from '@supabase/supabase-js'
+import type { Pagamento, Parte } from './calculo'
+
+export type Pessoa = { id: string; nome: string; saldo: number }
+export type ParteSalva = Parte & { pago: boolean; acerto: string | null }
+export type Conta = { id: string; descricao: string; data: string; pagador: string; total: number; partes: ParteSalva[] }
+export type Transferencia = Pagamento & { id: string; acerto: string | null; feita_em: string }
+export type Estado = { nome: string; versao: number; pessoas: Pessoa[]; contas: Conta[]; transferencias: Transferencia[] }
+
+const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY, {
+  auth: { persistSession: false },
+})
+
+export class ErroDeRede extends Error {}
+
+export async function chamar(funcao: string, codigo: string, args: object = {}): Promise<Estado> {
+  const { data, error } = await supabase.rpc(funcao, { p_codigo: codigo, ...args })
+  if (!error) return data as Estado
+  if (error.code === 'P0001') throw new Error(error.message)
+  console.error(error)
+  throw new ErroDeRede('Não deu para falar com o servidor. Confira a internet e tente de novo.')
+}
+
+/** Avisa a cada alteração feita por qualquer pessoa do grupo e a cada (re)conexão. */
+export function ouvir(codigo: string, aoMudar: () => void, aoConectar: (ok: boolean) => void) {
+  supabase
+    .channel(`grupo:${codigo}`)
+    .on('broadcast', { event: 'mudou' }, aoMudar)
+    .subscribe((s) => {
+      aoConectar(s === 'SUBSCRIBED')
+      if (s === 'SUBSCRIBED') aoMudar()
+    })
+}
