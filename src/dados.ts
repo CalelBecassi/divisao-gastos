@@ -1,11 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
 import type { Pagamento, Parte } from './calculo'
 
-export type Pessoa = { id: string; nome: string; saldo: number }
+export type Pessoa = { id: string; nome: string; saldo: number; codigo?: string }
 export type ParteSalva = Parte & { pago: boolean; acerto: string | null }
 export type Conta = { id: string; descricao: string; data: string; pagador: string; total: number; partes: ParteSalva[] }
-export type Transferencia = Pagamento & { id: string; acerto: string | null; feita_em: string }
-export type Estado = { nome: string; versao: number; pessoas: Pessoa[]; contas: Conta[]; transferencias: Transferencia[] }
+export type Transferencia = Pagamento & { id: string; acerto: string | null; em_bloco: boolean; feita_em: string }
+export type Estado = { nome: string; versao: number; canal: string; eu: string; admin: boolean; pessoas: Pessoa[]; contas: Conta[]; transferencias: Transferencia[] }
 
 const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_KEY, {
   auth: { persistSession: false },
@@ -22,9 +22,9 @@ export async function chamar(funcao: string, codigo: string, args: object = {}):
 }
 
 /** Avisa a cada alteração feita por qualquer pessoa do grupo e a cada (re)conexão. */
-export function ouvir(codigo: string, aoMudar: () => void, aoConectar: (ok: boolean) => void) {
+export function ouvir(canal: string, aoMudar: () => void, aoConectar: (ok: boolean) => void) {
   supabase
-    .channel(`grupo:${codigo}`)
+    .channel(`grupo:${canal}`)
     .on('broadcast', { event: 'mudou' }, aoMudar)
     .subscribe((s) => {
       aoConectar(s === 'SUBSCRIBED')

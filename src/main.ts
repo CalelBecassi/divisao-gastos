@@ -6,8 +6,9 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 const folha = document.querySelector<HTMLDialogElement>('#folha')!
 const aviso = document.querySelector<HTMLDivElement>('#aviso')!
 
-const codigo = location.hash.slice(1)
-const chaveEu = `eu:${codigo}`
+const limpar = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
+/** O código da pessoa chega pelo link dela e fica guardado no aparelho. */
+const codigo = limpar(location.hash) || localStorage.getItem('codigo') || ''
 let estado: Estado | undefined
 let aba: 'acerto' | 'contas' | 'pessoas' = 'acerto'
 let conectado = true
@@ -16,7 +17,9 @@ let redesenharFolha: (() => void) | undefined
 
 const h = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const nome = (id: string) => h(estado!.pessoas.find((p) => p.id === id)?.nome ?? '?')
-const eu = () => estado!.pessoas.find((p) => p.id === localStorage.getItem(chaveEu))
+const eu = () => estado!.pessoas.find((p) => p.id === estado!.eu)!
+/** O servidor aplica as mesmas regras; aqui é só para não mostrar botão que seria recusado. */
+const posso = (...donos: string[]) => estado!.admin || donos.includes(estado!.eu)
 const dia = (iso: string) => iso.split('-').reverse().slice(0, 2).join('/')
 const hoje = () => new Date().toLocaleDateString('sv')
 const ehParte = (c: Conta, p: { pessoa: string }) => p.pessoa !== c.pagador
@@ -42,7 +45,8 @@ async function atualizar() {
   try {
     receber(await chamar('estado', codigo))
   } catch (e) {
-    if (!estado) telaDeErro(e as Error)
+    if (!(e instanceof ErroDeRede)) entrada('Esse código não vale mais. Peça um novo para quem organiza o grupo.')
+    else if (!estado) semRede(e)
   }
 }
 
@@ -66,11 +70,31 @@ async function fazer(funcao: string, args: object, certo?: string) {
   return !erro
 }
 
-function telaDeErro(e: Error) {
-  const rede = e instanceof ErroDeRede
-  app.innerHTML = `<main><div class="vazio"><h1>${rede ? 'Sem conexão' : 'Este link não abre nenhum grupo'}</h1>
-    <p>${rede ? h(e.message) : 'Peça o link completo para quem criou o grupo.'}</p>
-    ${rede ? '<button class="botao" data-acao="recarregar">Tentar de novo</button>' : ''}</div></main>`
+function semRede(e: Error) {
+  app.innerHTML = `<main><div class="vazio"><h1>Sem conexão</h1><p>${h(e.message)}</p>
+    <button class="botao" data-acao="recarregar">Tentar de novo</button></div></main>`
+}
+
+function entrada(erro = '') {
+  if (folha.open) folha.close()
+  estado = undefined
+  localStorage.removeItem('codigo')
+  app.innerHTML = `<main><form class="vazio" style="justify-items:stretch"><h1>Divisão de gastos</h1>
+    <label class="campo">Seu código<input class="total" name="codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></label>
+    <p class="erro" role="alert">${h(erro)}</p><button class="botao">Entrar</button>
+    <p class="suave">Cada pessoa tem o seu. Peça para quem organiza o grupo.</p></form></main>`
+  const form = app.querySelector('form')!
+  form.onsubmit = async (ev) => {
+    ev.preventDefault()
+    const digitado = limpar((form.elements.namedItem('codigo') as HTMLInputElement).value)
+    try {
+      await chamar('estado', digitado)
+      localStorage.setItem('codigo', digitado)
+      location.reload()
+    } catch (e) {
+      form.querySelector('.erro')!.textContent = e instanceof ErroDeRede ? e.message : 'Código não encontrado. Confira as letras e tente de novo.'
+    }
+  }
 }
 
 // ---------- Tela principal ----------
@@ -78,19 +102,14 @@ function telaDeErro(e: Error) {
 function desenhar() {
   const e = estado!
   const p = eu()
-  const saldo = p?.saldo ?? 0
-  const emAberto = e.pessoas.reduce((s, x) => s + Math.max(0, x.saldo), 0)
+  const saldo = p.saldo
   document.title = e.nome
   app.innerHTML = `
     <header><div>
       <div class="linha-topo"><h1>${h(e.nome)}</h1>
-        ${e.pessoas.length ? `<button class="eu" data-acao="quem-sou">${p ? h(p.nome) : 'Quem é você?'}</button>` : ''}</div>
+        <button class="eu" data-acao="minha-conta">${h(p.nome)}</button></div>
       ${conectado ? '' : '<p class="sem-sinal">Sem conexão. Os valores podem estar desatualizados.</p>'}
-      <div class="resumo">${
-        p
-          ? `<span>${saldo > 0 ? 'Você tem a receber' : saldo < 0 ? 'Você deve' : 'Você está em dia'}</span><strong class="num">${reais(Math.abs(saldo))}</strong>`
-          : `<span>Em aberto no grupo</span><strong class="num">${reais(emAberto)}</strong>`
-      }</div>
+      <div class="resumo"><span>${saldo > 0 ? 'Você tem a receber' : saldo < 0 ? 'Você deve' : 'Você está em dia'}</span><strong class="num">${reais(Math.abs(saldo))}</strong></div>
       <nav>${(['acerto', 'contas', 'pessoas'] as const)
         .map((a) => `<button data-acao="aba" data-id="${a}" ${a === aba ? 'aria-current="page"' : ''}>${a[0].toUpperCase() + a.slice(1)}</button>`)
         .join('')}</nav>
@@ -101,23 +120,23 @@ function desenhar() {
 
 function abaAcerto(e: Estado) {
   if (e.pessoas.length < 2)
-    return `<div class="vazio"><h2>Comece pelo grupo</h2><p>Cadastre quem vai na viagem para lançar a primeira conta.</p>
-      <button class="botao" data-acao="aba" data-id="pessoas">Cadastrar pessoas</button></div>`
+    return `<div class="vazio"><h2>Comece pelo grupo</h2><p>É preciso ter mais alguém no grupo para dividir uma conta.</p>
+      ${e.admin ? '<button class="botao" data-acao="aba" data-id="pessoas">Cadastrar pessoas</button>' : ''}</div>`
   const pix = acertar(e.pessoas)
   const temAberto = e.contas.some((c) => abertas(c).length)
-  const euId = eu()?.id
-  const meus = pix.filter((x) => x.de === euId || x.para === euId)
+  const meus = pix.filter((x) => x.de === e.eu || x.para === e.eu)
   const ordenados = [...meus, ...pix.filter((x) => !meus.includes(x))]
 
   const quemPaga = pix.length
     ? `<section><h2>Quem paga quem</h2><ul class="lista">${ordenados
         .map(
           (x) => `<li class="item"><span><b>${nome(x.de)}</b> paga <b>${nome(x.para)}</b><br><span class="num">${reais(x.valor)}</span></span>
-          <button class="botao leve curto" data-acao="pagar" data-de="${x.de}" data-para="${x.para}" data-valor="${x.valor}">Marcar pago</button></li>`,
+          ${posso(x.de, x.para) ? `<button class="botao leve curto" data-acao="pagar" data-de="${x.de}" data-para="${x.para}" data-valor="${x.valor}">Marcar pago</button>` : ''}</li>`,
         )
         .join('')}</ul>
         <p class="suave nota">Já juntei todas as contas em aberto no menor número de Pix. Pagou só uma conta específica? Marque dentro dela, na aba Contas, e não aqui.</p></section>
-        <button class="botao largo" data-acao="acertar-tudo">Acertar tudo que está aberto</button>`
+        ${meus.length ? '<button class="botao largo" data-acao="acertar-meu">Acertar tudo que é meu</button>' : ''}
+        ${e.admin ? '<button class="botao leve largo" data-acao="acertar-tudo">Acertar tudo do grupo</button>' : ''}`
     : temAberto
       ? `<div class="vazio"><h2>As dívidas se anulam</h2><p>Ninguém precisa fazer Pix. Falta só dar baixa nas contas abertas.</p>
          <button class="botao" data-acao="acertar-tudo">Dar baixa em tudo</button></div>`
@@ -145,12 +164,14 @@ function historico(e: Estado) {
   if (!soltas.length && !acertos.size) return ''
   const linha = (t: Pagamento) => `${nome(t.de)} pagou ${nome(t.para)} <span class="num">${reais(t.valor)}</span>`
   return `<section><h2>Pagamentos feitos</h2><ul class="lista">
-    ${soltas.map((t) => `<li class="item"><span>${linha(t)}</span><button class="botao leve curto" data-acao="desfazer-pagamento" data-id="${t.id}">Desfazer</button></li>`).join('')}
+    ${soltas.map((t) => `<li class="item"><span>${linha(t)}</span>${posso(t.de, t.para) ? `<button class="botao leve curto" data-acao="desfazer-pagamento" data-id="${t.id}">Desfazer</button>` : ''}</li>`).join('')}
     ${[...acertos]
       .map((a) => {
         const ts = e.transferencias.filter((t) => t.acerto === a)
+        const meu = (t: Pagamento) => t.de === e.eu || t.para === e.eu
+        const pode = e.admin || (ts.some(meu) && !ts.some((t) => t.em_bloco && !meu(t)))
         return `<li class="item"><span><b>Acerto geral</b><br>${ts.map(linha).join('<br>') || 'As dívidas se anularam, sem Pix.'}</span>
-          <button class="botao leve curto" data-acao="desfazer-acerto" data-id="${a}">Desfazer</button></li>`
+          ${pode ? `<button class="botao leve curto" data-acao="desfazer-acerto" data-id="${a}">Desfazer</button>` : ''}</li>`
       })
       .join('')}</ul></section>`
 }
@@ -172,11 +193,10 @@ function abaContas(e: Estado) {
 function abaPessoas(e: Estado) {
   return `<section><h2>Quem está no grupo</h2>
     ${e.pessoas.length ? `<ul class="lista">${e.pessoas
-      .map((p) => `<li class="item"><b>${h(p.nome)}</b><button class="botao leve curto" data-acao="editar-pessoa" data-id="${p.id}">Editar</button></li>`)
+      .map((p) => `<li class="item"><b>${h(p.nome)}${p.id === e.eu ? ' (você)' : ''}</b>${e.admin ? `<button class="botao leve curto" data-acao="editar-pessoa" data-id="${p.id}">Ver acesso</button>` : ''}</li>`)
       .join('')}</ul>` : '<p class="suave">Ninguém cadastrado ainda.</p>'}</section>
-    <button class="botao largo" data-acao="nova-pessoa">Adicionar pessoa</button>
-    <button class="botao leve largo" data-acao="copiar-link">Copiar link do grupo</button>
-    <p class="suave">Quem tem o link vê e altera tudo. Mande só para quem vai na viagem.</p>`
+    ${e.admin ? `<button class="botao largo" data-acao="nova-pessoa">Adicionar pessoa</button>
+    <p class="suave">Em "Ver acesso" fica o link de cada um. Quem entra por ele só mexe no que é seu. Você organiza o grupo e pode corrigir tudo.</p>` : ''}`
 }
 
 // ---------- Folhas ----------
@@ -207,6 +227,7 @@ function confirmar(titulo: string, texto: string, botao: string, acao: () => Pro
 function verConta(id: string) {
   const c = estado!.contas.find((x) => x.id === id)
   if (!c) return fechar()
+  const dono = posso(c.pagador)
   const pagas = c.partes.some((p) => ehParte(c, p) && p.pago)
   abrir(
     h(c.descricao),
@@ -216,14 +237,14 @@ function verConta(id: string) {
         const detalhe = p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
         const nomeValor = `<span class="nome">${nome(p.pessoa)}${detalhe}</span><span class="num">${reais(p.valor)}</span>`
         return ehParte(c, p)
-          ? `<li class="item"><label class="marca" style="flex:1"><input type="checkbox" data-parte="${p.pessoa}" ${p.pago ? 'checked' : ''}>${nomeValor}</label></li>`
+          ? `<li class="item"><label class="marca" style="flex:1"><input type="checkbox" data-parte="${p.pessoa}" ${p.pago ? 'checked' : ''} ${posso(c.pagador, p.pessoa) ? '' : 'disabled'}>${nomeValor}</label></li>`
           : `<li class="item"><span class="nome">${nome(p.pessoa)}${detalhe || '<br><span class="suave">pagou a conta</span>'}</span><span class="num">${reais(p.valor)}</span></li>`
       })
       .join('')}</ul>
-    <p class="suave">Marque quem já devolveu a parte para ${nome(c.pagador)}. O saldo de todos muda na hora.</p>
-    ${abertas(c).length > 1 ? '<button class="botao largo" id="todos">Marcar todos como pagos</button>' : ''}
-    <div class="acoes"><button class="botao leve" id="editar">Editar</button><button class="botao perigo" id="excluir">Excluir</button></div>
-    ${pagas ? '<p class="suave">Para mudar valores ou excluir, desfaça antes os pagamentos marcados.</p>' : ''}`,
+    <p class="suave">${dono ? `Marque quem já devolveu a parte para ${nome(c.pagador)}.` : `Já devolveu para ${nome(c.pagador)}? Marque a sua parte.`} O saldo de todos muda na hora.</p>
+    ${dono && abertas(c).length > 1 ? '<button class="botao largo" id="todos">Marcar todos como pagos</button>' : ''}
+    ${dono ? '<div class="acoes"><button class="botao leve" id="editar">Editar</button><button class="botao perigo" id="excluir">Excluir</button></div>' : ''}
+    ${dono && pagas ? '<p class="suave">Para mudar valores ou excluir, desfaça antes os pagamentos marcados.</p>' : ''}`,
     () => verConta(id),
   )
   folha.querySelectorAll<HTMLInputElement>('[data-parte]').forEach((i) => {
@@ -235,6 +256,7 @@ function verConta(id: string) {
   })
   const todos = folha.querySelector<HTMLButtonElement>('#todos')
   if (todos) todos.onclick = () => fazer('marcar_parte', { p_conta: id, p_pessoa: null, p_pago: true })
+  if (!dono) return
   folha.querySelector<HTMLButtonElement>('#editar')!.onclick = () => formConta(c)
   folha.querySelector<HTMLButtonElement>('#excluir')!.onclick = () =>
     confirmar('Excluir conta?', `<p>${h(c.descricao)}, ${reais(c.total)}. Ela some para todo o grupo e não dá para recuperar.</p>`, 'Excluir conta', () =>
@@ -268,15 +290,18 @@ function formPessoa(id?: string) {
   const p = estado!.pessoas.find((x) => x.id === id)
   const novoId = id ?? crypto.randomUUID()
   abrir(
-    p ? 'Editar pessoa' : 'Adicionar pessoa',
-    `<form class="folha" style="padding:0"><label class="campo">Nome<input name="nome" maxlength="40" required autocomplete="off" value="${h(p?.nome ?? '')}"></label>
+    p ? h(p.nome) : 'Adicionar pessoa',
+    `${p ? `<div class="vazio" style="justify-items:stretch"><p>Código: <b class="codigo">${p.codigo!.slice(0, 4)}-${p.codigo!.slice(4)}</b></p>
+      <button class="botao" id="copiar">Copiar link de acesso</button>
+      ${p.id === estado!.eu ? '' : '<button class="botao leve" id="trocar">Trocar código</button>'}
+      <p class="suave">Mande só para ${h(p.nome)}. Quem tem este link entra como essa pessoa.</p></div>` : ''}<form class="folha" style="padding:0"><label class="campo">Nome<input name="nome" maxlength="40" required autocomplete="off" value="${h(p?.nome ?? '')}"></label>
     <p class="erro" role="alert"></p>
     <button class="botao largo">Salvar</button>
-    ${p ? '<button type="button" class="botao perigo largo" id="remover">Remover do grupo</button>' : ''}</form>`,
+    ${p && p.id !== estado!.eu ? '<button type="button" class="botao perigo largo" id="remover">Remover do grupo</button>' : ''}</form>`,
   )
   const form = folha.querySelector('form')!
   const campo = form.elements.namedItem('nome') as HTMLInputElement
-  campo.focus()
+  if (!p) campo.focus()
   form.onsubmit = async (ev) => {
     ev.preventDefault()
     if (!campo.value.trim()) return
@@ -285,6 +310,14 @@ function formPessoa(id?: string) {
     else if (p) fechar()
     else formPessoa() // cadastrar várias em sequência
   }
+  const copiar = folha.querySelector<HTMLButtonElement>('#copiar')
+  if (copiar) copiar.onclick = () => copiarLink(p!.codigo!)
+  const trocar = folha.querySelector<HTMLButtonElement>('#trocar')
+  if (trocar)
+    trocar.onclick = () =>
+      confirmar('Trocar código?', `<p>O link atual de ${h(p!.nome)} para de funcionar na hora.</p>`, 'Trocar código', () =>
+        fazer('trocar_codigo', { p_id: id }, 'Código trocado. Mande o link novo.'),
+      )
   const remover = folha.querySelector<HTMLButtonElement>('#remover')
   if (remover)
     remover.onclick = async () => {
@@ -301,14 +334,14 @@ const mostrar = (c: number) => (c ? (c / 100).toLocaleString('pt-BR', { minimumF
 function formConta(c?: Conta) {
   const e = estado!
   const id = c?.id ?? crypto.randomUUID()
-  const pagador = c?.pagador ?? eu()?.id ?? ''
+  const pagador = c?.pagador ?? e.eu
   abrir(
     c ? 'Editar conta' : 'Nova conta',
     `<form class="folha" style="padding:0" novalidate>
       <label class="campo">Valor total (R$)<input class="total num" name="total" inputmode="numeric" autocomplete="off" placeholder="0,00" value="${mostrar(c?.total ?? 0)}"></label>
       <label class="campo">O que foi<input name="descricao" maxlength="80" autocomplete="off" placeholder="Mercado, bar, gasolina" value="${h(c?.descricao ?? '')}"></label>
       <div class="dupla">
-        <label class="campo">Quem pagou<select name="pagador"><option value="">Escolha</option>${e.pessoas
+        <label class="campo">Quem pagou<select name="pagador">${(e.admin ? e.pessoas : [eu()])
           .map((p) => `<option value="${p.id}" ${p.id === pagador ? 'selected' : ''}>${h(p.nome)}</option>`)
           .join('')}</select></label>
         <label class="campo">Data<input name="data" type="date" value="${c?.data ?? hoje()}"></label>
@@ -344,7 +377,7 @@ function formConta(c?: Conta) {
   }
   const problema = (r: ReturnType<typeof calcular>) =>
     r.erro ??
-    (!campo('descricao').value.trim() ? 'Diga o que foi essa conta.' : !campo('pagador').value ? 'Escolha quem pagou.' : !campo('data').value ? 'Informe a data.' : '')
+    (!campo('descricao').value.trim() ? 'Diga o que foi essa conta.' : !campo('data').value ? 'Informe a data.' : '')
 
   const pintar = () => {
     const r = calcular()
@@ -392,6 +425,17 @@ function formConta(c?: Conta) {
 
 // ---------- Ações ----------
 
+const listaPix = (pix: Pagamento[]) =>
+  `<ul class="lista">${pix.map((x) => `<li class="item"><span>${nome(x.de)} paga ${nome(x.para)}</span><span class="num">${reais(x.valor)}</span></li>`).join('')}</ul>`
+
+const copiarLink = (c: string) => {
+  const link = `${location.origin}${location.pathname}#${c}`
+  return navigator.clipboard.writeText(link).then(
+    () => avisar('Link copiado.'),
+    () => avisar(`Não deu para copiar. O link é ${link}`),
+  )
+}
+
 const acoes: Record<string, (d: DOMStringMap) => void> = {
   recarregar: () => location.reload(),
   fechar,
@@ -405,24 +449,31 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
   'ver-pessoa': (d) => verPessoa(d.id!),
   'nova-pessoa': () => formPessoa(),
   'editar-pessoa': (d) => formPessoa(d.id),
-  'quem-sou': () =>
-    abrir('Quem é você?', `<ul class="lista">${estado!.pessoas.map((p) => `<li><button class="item" data-acao="sou" data-id="${p.id}"><b>${h(p.nome)}</b></button></li>`).join('')}</ul>
-      <p class="suave">Fica salvo só neste aparelho, para mostrar o seu saldo no topo.</p>`),
-  sou: (d) => {
-    localStorage.setItem(chaveEu, d.id!)
-    fechar()
-    desenhar()
+  'minha-conta': () => {
+    abrir(h(eu().nome), `<p>Seu acesso fica guardado neste aparelho. Para entrar em outro, use o mesmo link.</p>
+      <button class="botao leve largo" id="copiar">Copiar meu link de acesso</button>
+      <button class="botao perigo largo" id="sair">Sair deste aparelho</button>`)
+    folha.querySelector<HTMLButtonElement>('#copiar')!.onclick = () => copiarLink(codigo)
+    folha.querySelector<HTMLButtonElement>('#sair')!.onclick = () => {
+      localStorage.removeItem('codigo')
+      location.reload()
+    }
   },
-  'copiar-link': () =>
-    navigator.clipboard.writeText(location.href).then(
-      () => avisar('Link copiado.'),
-      () => avisar('Não deu para copiar. Copie o endereço do navegador.'),
-    ),
   pagar: (d) => {
     const versao = estado!.versao
     const x = { de: d.de!, para: d.para!, valor: Number(d.valor) }
     confirmar('Confirmar pagamento', `<p>${nome(x.de)} já pagou <b class="num">${reais(x.valor)}</b> para ${nome(x.para)}?</p>`, 'Sim, já pagou', () =>
       fazer('registrar_pagamentos', { p_versao: versao, p_pagamentos: [x], p_tudo: false }, 'Pagamento registrado.'),
+    )
+  },
+  'acertar-meu': () => {
+    const versao = estado!.versao
+    const pix = acertar(estado!.pessoas).filter((x) => x.de === estado!.eu || x.para === estado!.eu)
+    confirmar(
+      'Acertar tudo que é meu',
+      `<p>Confirme só se estes pagamentos já foram feitos:</p>${listaPix(pix)}<p class="suave">Seu saldo fica zerado. Dá para desfazer depois.</p>`,
+      'Sim, já foram feitos',
+      () => fazer('registrar_pagamentos', { p_versao: versao, p_pagamentos: pix, p_tudo: false }, 'Pagamentos registrados.'),
     )
   },
   'acertar-tudo': () => {
@@ -431,9 +482,7 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
     confirmar(
       'Acertar tudo',
       pix.length
-        ? `<p>Confirme só se todos estes pagamentos já foram feitos:</p><ul class="lista">${pix
-            .map((x) => `<li class="item"><span>${nome(x.de)} paga ${nome(x.para)}</span><span class="num">${reais(x.valor)}</span></li>`)
-            .join('')}</ul><p class="suave">Todas as contas abertas ficam quitadas. Dá para desfazer depois.</p>`
+        ? `<p>Confirme só se todos estes pagamentos já foram feitos:</p>${listaPix(pix)}<p class="suave">Todas as contas abertas ficam quitadas. Dá para desfazer depois.</p>`
         : '<p>Todas as contas abertas ficam quitadas, sem nenhum Pix. Dá para desfazer depois.</p>',
       'Quitar tudo',
       () => fazer('registrar_pagamentos', { p_versao: versao, p_pagamentos: pix, p_tudo: true }, 'Tudo acertado.'),
@@ -451,14 +500,23 @@ document.addEventListener('click', (ev) => {
 })
 addEventListener('hashchange', () => location.reload())
 
-if (/^[0-9a-f]{32}$/.test(codigo)) {
+if (codigo) {
+  localStorage.setItem('codigo', codigo)
+  // Tira o código do endereço, para ninguém compartilhar o próprio acesso sem querer.
+  history.replaceState(null, '', location.pathname)
   app.innerHTML = '<main><p>Carregando…</p></main>'
-  void atualizar()
-  ouvir(codigo, atualizar, (ok) => {
+  void iniciar()
+} else entrada()
+
+async function iniciar() {
+  await atualizar()
+  // Sem rede na abertura, o botão "Tentar de novo" recarrega a página.
+  if (!estado) return
+  ouvir((estado as Estado).canal, () => estado && atualizar(), (ok) => {
     conectado = ok
     if (estado) desenhar()
   })
   // Rede de segurança: celulares suspendem a conexão com a tela apagada.
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && atualizar())
-  setInterval(() => document.visibilityState === 'visible' && atualizar(), 30000)
-} else telaDeErro(new Error())
+  document.addEventListener('visibilitychange', () => estado && document.visibilityState === 'visible' && atualizar())
+  setInterval(() => estado && document.visibilityState === 'visible' && atualizar(), 30000)
+}
