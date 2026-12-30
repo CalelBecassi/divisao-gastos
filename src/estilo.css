@@ -166,3 +166,4 @@ details[open] > summary > .num::after { transform: rotate(225deg); margin-bottom
 @media (min-width: 640px) { dialog { margin: auto; border-radius: 18px; } }
 /* Sem suporte a popover, o aviso começa vazio e é escondido por hidden */
 #aviso:empty, #aviso[hidden] { display: none; }
+.vencido { color: var(--erro); font-size: .875rem; font-weight: 500; }

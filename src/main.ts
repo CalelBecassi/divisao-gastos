@@ -1,6 +1,6 @@
 import './estilo.css'
 import { acertar, dividir, reais, type Entrada, type Pagamento } from './calculo'
-import { chamar, ouvir, ErroDeRede, type Conta, type Estado } from './dados'
+import { chamar, ouvir, ErroDeRede, type Conta, type Estado, type Forma } from './dados'
 
 const app = document.querySelector<HTMLDivElement>('#app')!
 const folha = document.querySelector<HTMLDialogElement>('#folha')!
@@ -58,6 +58,10 @@ const eu = () => estado!.pessoas.find((p) => p.id === estado!.eu)!
 const posso = (...donos: string[]) => estado!.admin || donos.includes(estado!.eu)
 const dia = (iso: string) => iso.split('-').reverse().slice(0, 2).join('/')
 const hoje = () => new Date().toLocaleDateString('sv')
+const FORMAS: Record<Forma, string> = { pix: 'PIX', debito: 'Débito', credito: 'Crédito' }
+/** Prazo de quem pagou no crédito. Fica destacado depois que passa. */
+const prazo = (c: Conta) =>
+  !c.receber_ate || !abertas(c).length ? '' : c.receber_ate < hoje() ? `<br><span class="vencido">venceu em ${dia(c.receber_ate)}</span>` : `<br><span class="suave">pagar até ${c.receber_ate === hoje() ? 'hoje' : dia(c.receber_ate)}</span>`
 const ehParte = (c: Conta, p: { pessoa: string }) => p.pessoa !== c.pagador
 const abertas = (c: Conta) => c.partes.filter((p) => ehParte(c, p) && !p.pago && p.valor > 0)
 
@@ -196,7 +200,7 @@ function abaMinhas(e: Estado) {
     devo,
     devo.map(
       (x) => ({ data: x.c.data, html: `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
-        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${nome(x.c.pagador)}</span></button>${baixa(x, 'Já paguei')}</li>` }),
+        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${nome(x.c.pagador)}</span>${prazo(x.c)}</button>${baixa(x, 'Já paguei')}</li>` }),
     ),
   )}
     ${secao(
@@ -204,7 +208,7 @@ function abaMinhas(e: Estado) {
       recebo,
       porConta(recebo).map(
         ({ c, xs }) => ({ data: c.data, html: `<li><details data-conta="${c.id}" ${expandidas.has(c.id) ? 'open' : ''}>
-          <summary class="item"><span><b>${h(c.descricao)}</b><br><span class="suave">${xs.length === 1 ? '1 pessoa deve' : `${xs.length} pessoas devem`}</span></span><span class="num">${reais(soma(xs))}</span></summary>
+          <summary class="item"><span><b>${h(c.descricao)}</b><br><span class="suave">${xs.length === 1 ? '1 pessoa deve' : `${xs.length} pessoas devem`}</span>${prazo(c)}</span><span class="num">${reais(soma(xs))}</span></summary>
           <ul class="dentro-conta">${xs.map((x) => `<li class="item"><span>${nome(x.p.pessoa)}<br><b class="num">${reais(x.p.valor)}</b></span>${baixa(x, 'Já recebi')}</li>`).join('')}
           <li><button class="item" data-acao="ver-conta" data-id="${c.id}"><span class="link">Ver conta completa</span></button></li></ul></details></li>` }),
       ),
@@ -341,7 +345,7 @@ function verConta(id: string) {
   const pagas = c.partes.some((p) => ehParte(c, p) && p.pago)
   abrir(
     h(c.descricao),
-    `<p>${Quem(c.pagador)} pagou <b class="num">${reais(c.total)}</b> em ${dia(c.data)}.</p>
+    `<p>${Quem(c.pagador)} pagou <b class="num">${reais(c.total)}</b> em ${dia(c.data)}${c.forma ? `, ${c.forma === 'pix' ? 'por PIX' : `no ${FORMAS[c.forma].toLowerCase()}`}` : ''}.${prazo(c)}</p>
     <ul class="lista">${c.partes
       .map((p) => {
         const detalhe = p.no_acerto && !p.pago ? '<br><span class="suave">já entrou num Pix do Acerto</span>' : p.acerto ? '<br><span class="suave">quitada no acerto geral</span>' : p.proprio && p.rateia ? `<br><span class="suave">${reais(p.valor - p.proprio)} dividido + ${reais(p.proprio)} individual</span>` : ''
@@ -455,6 +459,10 @@ function formConta(c?: Conta) {
           .map((p) => `<option value="${p.id}" ${p.id === pagador ? 'selected' : ''}>${h(p.nome)}</option>`)
           .join('')}</select></label>
         <label class="campo">Data<input name="data" type="date" value="${c?.data ?? hoje()}"></label>
+        <label class="campo">Forma de pagamento<select name="forma"><option value="">Não informar</option>${Object.entries(FORMAS)
+          .map(([v, t]) => `<option value="${v}" ${v === c?.forma ? 'selected' : ''}>${t}</option>`)
+          .join('')}</select></label>
+        <label class="campo" id="prazo">Receber até (opcional)<input name="receber" type="date" value="${c?.receber_ate ?? ''}"></label>
       </div>
       <div><h2>Quem participa</h2>
         <p class="suave" style="margin:4px 0 8px">Dividido por igual. Se alguém consumiu algo sozinho, como bebidas, toque em Ajustar.</p>
@@ -485,12 +493,16 @@ function formConta(c?: Conta) {
       .map((li) => ({ pessoa: li.dataset.pessoa!, proprio: centavos(de(li, 'proprio')), rateia: de(li, 'rateia').checked }))
     return dividir(centavos(campo('total')), entradas)
   }
+  /** Ao trocar de crédito para outra forma, a data some da tela e não é enviada. */
+  const receberAte = () => (campo('forma').value === 'credito' && campo('receber').value) || null
   const problema = (r: ReturnType<typeof calcular>) =>
     r.erro ??
-    (!campo('descricao').value.trim() ? 'Diga o que foi essa conta.' : !campo('data').value ? 'Informe a data.' : '')
+    (!campo('descricao').value.trim() ? 'Diga o que foi essa conta.' : !campo('data').value ? 'Informe a data.' : receberAte() && receberAte()! < campo('data').value ? 'A data para receber não pode ser antes da conta.' : '')
 
   const pintar = () => {
     const r = calcular()
+    form.querySelector<HTMLElement>('#prazo')!.style.display = campo('forma').value === 'credito' ? '' : 'none'
+    campo('receber').min = campo('data').value
     for (const li of linhas) {
       const dentro = de(li, 'dentro').checked
       li.classList.toggle('dentro', dentro)
@@ -524,13 +536,15 @@ function formConta(c?: Conta) {
     const r = calcular()
     pintar()
     if (problema(r)) return
-    const erro = await enviar('salvar_conta', {
+    const erro = await enviar('lancar_conta', {
       p_id: id,
       p_descricao: campo('descricao').value,
       p_data: campo('data').value,
       p_pagador: campo('pagador').value,
       p_total: centavos(campo('total')),
       p_partes: r.partes,
+      p_forma: campo('forma').value || null,
+      p_receber_ate: receberAte(),
     })
     if (erro) erroEl.textContent = erro
     else {
