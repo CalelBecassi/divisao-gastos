@@ -10,7 +10,7 @@ const limpar = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
 /** O código da pessoa chega pelo link dela e fica guardado no aparelho. */
 const codigo = limpar(location.hash) || localStorage.getItem('codigo') || ''
 let estado: Estado | undefined
-let aba: 'acerto' | 'contas' | 'pessoas' = 'acerto'
+let aba: 'minhas' | 'acerto' | 'contas' | 'pessoas' = 'minhas'
 let conectado = true
 /** Redesenha a folha aberta quando os dados mudam. Formulários não usam, para não perder o que foi digitado. */
 let redesenharFolha: (() => void) | undefined
@@ -110,12 +110,43 @@ function desenhar() {
         <button class="eu" data-acao="minha-conta">${h(p.nome)}</button></div>
       ${conectado ? '' : '<p class="sem-sinal">Sem conexão. Os valores podem estar desatualizados.</p>'}
       <div class="resumo"><span>${saldo > 0 ? 'Você tem a receber' : saldo < 0 ? 'Você deve' : 'Você está em dia'}</span><strong class="num">${reais(Math.abs(saldo))}</strong></div>
-      <nav>${(['acerto', 'contas', 'pessoas'] as const)
+      <nav>${(['minhas', 'acerto', 'contas', 'pessoas'] as const)
         .map((a) => `<button data-acao="aba" data-id="${a}" ${a === aba ? 'aria-current="page"' : ''}>${a[0].toUpperCase() + a.slice(1)}</button>`)
         .join('')}</nav>
     </div></header>
-    <main>${aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>
+    <main>${aba === 'minhas' ? abaMinhas(e) : aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>
     ${aba !== 'pessoas' && e.pessoas.length > 1 ? '<button class="botao nova" data-acao="nova-conta">Nova conta</button>' : ''}`
+}
+
+/** Só o que envolve a pessoa, conta por conta. */
+function abaMinhas(e: Estado) {
+  const partes = e.contas.flatMap((c) => abertas(c).map((p) => ({ c, p })))
+  const devo = partes.filter((x) => x.p.pessoa === e.eu)
+  const recebo = partes.filter((x) => x.c.pagador === e.eu)
+  // Pix do acerto ainda não quitaram conta nenhuma, então abatem a soma das listas.
+  const pix = e.transferencias.filter((t) => !t.acerto && (t.de === e.eu || t.para === e.eu))
+  if (!devo.length && !recebo.length && !pix.length)
+    return '<div class="vazio"><h2>Nenhuma pendência sua</h2><p>Você não deve nada e ninguém deve nada para você.</p></div>'
+  const lista = (titulo: string, xs: typeof partes, quem: (x: (typeof partes)[0]) => string, botao: string) =>
+    xs.length
+      ? `<section><h2>${titulo}: <span class="num">${reais(xs.reduce((s, x) => s + x.p.valor, 0))}</span></h2><ul class="lista">${xs
+          .map(
+            (x) => `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
+              <span class="num">${reais(x.p.valor)}</span><br><span class="suave">${quem(x)}, ${dia(x.c.data)}</span></button>
+              <button class="botao leve curto" data-acao="baixar" data-id="${x.c.id}" data-pessoa="${x.p.pessoa}">${botao}</button></li>`,
+          )
+          .join('')}</ul></section>`
+      : ''
+  return `${lista('Você deve', devo, (x) => `para ${nome(x.c.pagador)}`, 'Já paguei')}
+    ${lista('Devem para você', recebo, (x) => nome(x.p.pessoa), 'Já recebi')}
+    ${
+      pix.length
+        ? `<section><h2>Pix já registrados no Acerto</h2><ul class="lista">${pix
+            .map((t) => `<li class="item"><span>${t.de === e.eu ? `Você pagou ${nome(t.para)}` : `${nome(t.de)} pagou você`}</span><span class="num">${reais(t.valor)}</span></li>`)
+            .join('')}</ul><p class="suave nota">Eles já entram no seu saldo lá em cima. As contas só saem daqui quando o acerto do grupo fechar.</p></section>`
+        : ''
+    }
+    ${devo.length || recebo.length ? '<p class="suave">Prefere resolver tudo de uma vez? A aba Acerto junta as contas em menos Pix. Use um jeito ou o outro para a mesma dívida.</p>' : ''}`
 }
 
 function abaAcerto(e: Estado) {
@@ -458,6 +489,16 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
       localStorage.removeItem('codigo')
       location.reload()
     }
+  },
+  baixar: (d) => {
+    const c = estado!.contas.find((x) => x.id === d.id)!
+    const valor = reais(c.partes.find((p) => p.pessoa === d.pessoa)!.valor)
+    confirmar(
+      'Confirmar pagamento',
+      `<p>${nome(d.pessoa!)} já pagou <b class="num">${valor}</b> para ${nome(c.pagador)} pela conta ${h(c.descricao)}?</p><p class="suave">Se marcar errado, abra a conta e desmarque.</p>`,
+      'Sim, já pagou',
+      () => fazer('marcar_parte', { p_conta: c.id, p_pessoa: d.pessoa, p_pago: true }, 'Pagamento marcado.'),
+    )
   },
   pagar: (d) => {
     const versao = estado!.versao
