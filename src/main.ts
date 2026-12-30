@@ -118,7 +118,10 @@ function desenhar() {
     ${aba !== 'pessoas' && e.pessoas.length > 1 ? '<button class="botao nova" data-acao="nova-conta">Nova conta</button>' : ''}`
 }
 
-/** Só o que envolve a pessoa, conta por conta. */
+/** Contas abertas na aba Minhas, para continuarem abertas quando a tela é redesenhada. */
+const expandidas = new Set<string>()
+
+/** Só o que envolve a pessoa, uma linha por conta. */
 function abaMinhas(e: Estado) {
   const partes = e.contas.flatMap((c) => abertas(c).map((p) => ({ c, p })))
   const devo = partes.filter((x) => x.p.pessoa === e.eu && !x.p.no_acerto)
@@ -128,26 +131,39 @@ function abaMinhas(e: Estado) {
   const pix = e.transferencias.filter((t) => !t.acerto && (t.de === e.eu || t.para === e.eu))
   if (!devo.length && !recebo.length && !pix.length && !noAcerto.length)
     return '<div class="vazio"><h2>Nenhuma pendência sua</h2><p>Você não deve nada e ninguém deve nada para você.</p></div>'
-  const lista = (titulo: string, xs: typeof partes, quem: (x: (typeof partes)[0]) => string, botao: string) =>
-    xs.length
-      ? `<section><h2>${titulo}: <span class="num">${reais(xs.reduce((s, x) => s + x.p.valor, 0))}</span></h2><ul class="lista">${xs
-          .map(
-            (x) => `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
-              <span class="num">${reais(x.p.valor)}</span><br><span class="suave">${quem(x)}, ${dia(x.c.data)}</span></button>
-              <button class="botao leve curto" data-acao="baixar" data-id="${x.c.id}" data-pessoa="${x.p.pessoa}">${botao}</button></li>`,
-          )
-          .join('')}</ul></section>`
-      : ''
-  return `${lista('Você deve', devo, (x) => `para ${nome(x.c.pagador)}`, 'Já paguei')}
-    ${lista('Devem para você', recebo, (x) => nome(x.p.pessoa), 'Já recebi')}
+  const soma = (xs: typeof partes) => xs.reduce((t, x) => t + x.p.valor, 0)
+  const porConta = (xs: typeof partes) => [...new Set(xs.map((x) => x.c))].map((c) => ({ c, xs: xs.filter((x) => x.c === c) }))
+  const baixa = (x: (typeof partes)[0], texto: string) =>
+    `<button class="botao leve curto" data-acao="baixar" data-id="${x.c.id}" data-pessoa="${x.p.pessoa}">${texto}</button>`
+  const secao = (titulo: string, xs: typeof partes, linhas: string[]) =>
+    xs.length ? `<section><h2>${titulo}: <span class="num">${reais(soma(xs))}</span></h2><ul class="lista">${linhas.join('')}</ul></section>` : ''
+
+  return `${secao(
+    'Você deve',
+    devo,
+    devo.map(
+      (x) => `<li class="item"><button class="abre" data-acao="ver-conta" data-id="${x.c.id}"><b>${h(x.c.descricao)}</b><br>
+        <span class="num">${reais(x.p.valor)}</span><br><span class="suave">para ${nome(x.c.pagador)}, ${dia(x.c.data)}</span></button>${baixa(x, 'Já paguei')}</li>`,
+    ),
+  )}
+    ${secao(
+      'Devem para você',
+      recebo,
+      porConta(recebo).map(
+        ({ c, xs }) => `<li><details data-conta="${c.id}" ${expandidas.has(c.id) ? 'open' : ''}>
+          <summary class="item"><span><b>${h(c.descricao)}</b><br><span class="suave">${dia(c.data)}, ${xs.length === 1 ? '1 pessoa deve' : `${xs.length} pessoas devem`}</span></span><span class="num">${reais(soma(xs))}</span></summary>
+          <ul class="dentro-conta">${xs.map((x) => `<li class="item"><span>${nome(x.p.pessoa)}<br><b class="num">${reais(x.p.valor)}</b></span>${baixa(x, 'Já recebi')}</li>`).join('')}
+          <li><button class="item" data-acao="ver-conta" data-id="${c.id}"><span class="link">Ver conta completa</span></button></li></ul></details></li>`,
+      ),
+    )}
     ${
       pix.length || noAcerto.length
         ? `<section><h2>Em andamento no Acerto</h2><ul class="lista">
           ${pix.map((t) => `<li class="item"><span>${t.de === e.eu ? `Você pagou ${nome(t.para)}` : `${nome(t.de)} pagou você`}</span><span class="num">${reais(t.valor)}</span></li>`).join('')}
-          ${noAcerto
+          ${porConta(noAcerto)
             .map(
-              (x) => `<li><button class="item" data-acao="ver-conta" data-id="${x.c.id}"><span><b>${h(x.c.descricao)}</b><br>
-              <span class="suave">${x.p.pessoa === e.eu ? `sua parte, para ${nome(x.c.pagador)}` : `parte de ${nome(x.p.pessoa)}`}</span></span><span class="num">${reais(x.p.valor)}</span></button></li>`,
+              ({ c, xs }) => `<li><button class="item" data-acao="ver-conta" data-id="${c.id}"><span><b>${h(c.descricao)}</b><br>
+              <span class="suave">${c.pagador === e.eu ? `parte de ${xs.map((x) => nome(x.p.pessoa)).join(', ')}` : `sua parte, para ${nome(c.pagador)}`}</span></span><span class="num">${reais(soma(xs))}</span></button></li>`,
             )
             .join('')}</ul>
           <p class="suave nota">Os Pix registrados já consideram estas contas, então elas não podem ser marcadas de novo. Saem daqui quando o acerto do grupo fechar. Se ainda faltar algo, aparece na aba Acerto.</p></section>`
@@ -541,6 +557,16 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
   'desfazer-acerto': (d) =>
     confirmar('Desfazer acerto geral?', '<p>As contas quitadas por ele voltam a ficar abertas.</p>', 'Desfazer', () => fazer('desfazer_acerto', { p_acerto: d.id })),
 }
+
+// O evento toggle não sobe na árvore, por isso a captura.
+app.addEventListener(
+  'toggle',
+  (ev) => {
+    const d = ev.target as HTMLDetailsElement
+    if (d.isConnected && d.dataset.conta) expandidas[d.open ? 'add' : 'delete'](d.dataset.conta)
+  },
+  true,
+)
 
 document.addEventListener('click', (ev) => {
   const b = (ev.target as Element).closest<HTMLElement>('[data-acao]')

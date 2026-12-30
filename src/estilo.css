@@ -84,3 +84,10 @@ select { appearance: auto; }
 .abre { flex: 1; padding: 0; text-align: left; }
 .abre .num { text-align: left; }
 nav button { min-width: 0; padding: 0 4px; }
+summary { cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary > .num::after { content: ''; display: inline-block; width: 8px; height: 8px; margin: 0 2px 3px 10px; border: solid var(--suave); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+details[open] > summary > .num::after { transform: rotate(225deg); margin-bottom: -2px; }
+.dentro-conta { list-style: none; padding: 0; background: var(--marcado); }
+.dentro-conta > li { border-top: 1px solid var(--linha); }
+.link { color: var(--acao); font-weight: 600; }
