@@ -6,7 +6,8 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 const folha = document.querySelector<HTMLDialogElement>('#folha')!
 const aviso = document.querySelector<HTMLDivElement>('#aviso')!
 
-const limpar = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
+/** Aceita o código com ou sem hífen, e também o link inteiro colado. */
+const limpar = (s: string) => s.slice(s.indexOf('#') + 1).toUpperCase().replace(/[^A-Z0-9]/g, '')
 /** O código da pessoa chega pelo link dela e fica guardado no aparelho. */
 const codigo = limpar(location.hash) || localStorage.getItem('codigo') || ''
 let estado: Estado | undefined
@@ -80,9 +81,9 @@ function entrada(erro = '') {
   estado = undefined
   localStorage.removeItem('codigo')
   app.innerHTML = `<main><form class="vazio" style="justify-items:stretch"><h1>Divisão de gastos</h1>
-    <label class="campo">Seu código<input class="total" name="codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></label>
+    <label class="campo">Seu código<input class="total" name="codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="200"></label>
     <p class="erro" role="alert">${h(erro)}</p><button class="botao">Entrar</button>
-    <p class="suave">Cada pessoa tem o seu. Peça para quem organiza o grupo.</p></form></main>`
+    <p class="suave">Cada pessoa tem o seu. Você também pode colar aqui o link que recebeu. Se não tiver, peça para quem organiza o grupo.</p></form></main>`
   const form = app.querySelector('form')!
   form.onsubmit = async (ev) => {
     ev.preventDefault()
@@ -477,6 +478,24 @@ function formConta(c?: Conta) {
   if (!c) campo('total').focus()
 }
 
+// ---------- Instalação ----------
+
+type Convite = Event & { prompt(): Promise<unknown> }
+let convite: Convite | undefined
+const instalado = () => matchMedia('(display-mode: standalone)').matches
+const ehIphone = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+addEventListener('beforeinstallprompt', (ev) => {
+  ev.preventDefault()
+  convite = ev as Convite
+})
+if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js').catch(console.error)
+
+// O app instalado fica dias na memória: ao voltar para ele, carrega a versão mais nova.
+const carregadoEm = Date.now()
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && navigator.onLine && !folha.open && Date.now() - carregadoEm > 30 * 60000) location.reload()
+})
+
 // ---------- Ações ----------
 
 const listaPix = (pix: Pagamento[]) =>
@@ -504,10 +523,23 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
   'nova-pessoa': () => formPessoa(),
   'editar-pessoa': (d) => formPessoa(d.id),
   'minha-conta': () => {
-    abrir(h(eu().nome), `<p>Seu acesso fica guardado neste aparelho. Para entrar em outro, use o mesmo link.</p>
+    abrir(h(eu().nome), `<p>Seu código: <b class="codigo">${codigo.slice(0, 4)}-${codigo.slice(4)}</b></p>
+      <p class="suave">O acesso fica guardado neste aparelho. Para entrar em outro, use o mesmo código ou link.</p>
+      ${instalado() ? '' : convite ? '<button class="botao largo" id="instalar">Instalar no celular</button>' : `<div class="vazio"><h2>Instalar no celular</h2><p>${
+        ehIphone
+          ? 'No Safari, toque em Compartilhar e depois em "Adicionar à Tela de Início". Ao abrir pelo ícone, digite o seu código uma vez.'
+          : 'No menu do navegador, toque em "Instalar app" ou "Adicionar à tela inicial".'
+      }</p></div>`}
       <button class="botao leve largo" id="copiar">Copiar meu link de acesso</button>
       <button class="botao perigo largo" id="sair">Sair deste aparelho</button>`)
     folha.querySelector<HTMLButtonElement>('#copiar')!.onclick = () => copiarLink(codigo)
+    const instalar = folha.querySelector<HTMLButtonElement>('#instalar')
+    if (instalar)
+      instalar.onclick = () => {
+        void convite?.prompt()
+        convite = undefined // o navegador só aceita usar o convite uma vez
+        fechar()
+      }
     folha.querySelector<HTMLButtonElement>('#sair')!.onclick = () => {
       localStorage.removeItem('codigo')
       location.reload()
