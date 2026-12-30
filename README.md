@@ -8,4 +8,4 @@ App para dividir os gastos de uma viagem entre amigos. Cada pessoa entra pelo pr
 
 Cada pessoa só altera o que é seu (contas que pagou, a própria parte, Pix que fez ou recebeu). Quem é `admin` altera tudo e vê os códigos. Nunca publique um código.
 
-`npm install`, `npm run dev`, `npm test`. Cada push na `main` publica no GitHub Pages.
+`npm install`, `npm run dev`, `npm test`. Cada push na `main` publica na Vercel.
