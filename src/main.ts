@@ -544,6 +544,9 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
   'editar-pessoa': (d) => formPessoa(d.id),
   'minha-conta': () => {
     abrir(h(eu().nome), `<p>Seu código: <b class="codigo">${codigo.slice(0, 4)}-${codigo.slice(4)}</b></p>
+      <fieldset class="tema"><legend>Aparência</legend><div>${[['', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']]
+        .map(([v, t]) => `<label><input type="radio" name="tema" value="${v}" ${v === (document.documentElement.dataset.tema ?? '') ? 'checked' : ''}>${t}</label>`)
+        .join('')}</div></fieldset>
       <p class="suave">O acesso fica guardado neste aparelho. Para entrar em outro, use o mesmo código ou link.</p>
       ${instalado() ? '' : convite ? '<button class="botao largo" id="instalar">Instalar no celular</button>' : `<div class="vazio"><h2>Instalar no celular</h2><p>${
         ehIphone
@@ -553,6 +556,16 @@ const acoes: Record<string, (d: DOMStringMap) => void> = {
       <button class="botao leve largo" id="copiar">Copiar meu link de acesso</button>
       <button class="botao perigo largo" id="sair">Sair deste aparelho</button>`)
     folha.querySelector<HTMLButtonElement>('#copiar')!.onclick = () => copiarLink(codigo)
+    folha.querySelector<HTMLElement>('.tema')!.onchange = (ev) => {
+      const tema = (ev.target as HTMLInputElement).value
+      if (tema) {
+        document.documentElement.dataset.tema = tema
+        localStorage.setItem('tema', tema)
+      } else {
+        delete document.documentElement.dataset.tema // segue o aparelho
+        localStorage.removeItem('tema')
+      }
+    }
     const instalar = folha.querySelector<HTMLButtonElement>('#instalar')
     if (instalar)
       instalar.onclick = () => {

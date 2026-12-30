@@ -11,8 +11,15 @@
   --rabo: 9px; /* corte em V na ponta da fita */
   color-scheme: light dark;
 }
+/* O tema vem do aparelho, a não ser que a pessoa escolha outro. Os dois blocos escuros têm de ser iguais. */
+:root[data-tema=claro] { color-scheme: light; }
+:root[data-tema=escuro] {
+    color-scheme: dark;
+    --fundo: #17153d; --tinta: #f3f2ff; --suave: #b3b0da; --linha: #343168; --leve: #2a2760; --borda: #7f7bb8;
+    --acao: #f3f2ff; --na-acao: #1d1a4b; --erro: #ff9d94; --no: #3d3985;
+}
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-tema]) {
     --fundo: #17153d; --tinta: #f3f2ff; --suave: #b3b0da; --linha: #343168; --leve: #2a2760; --borda: #7f7bb8;
     --acao: #f3f2ff; --na-acao: #1d1a4b; --erro: #ff9d94; --no: #3d3985;
   }
@@ -136,6 +143,14 @@ input.total { font-size: 2.25rem; font-weight: 800; letter-spacing: -.02em; min-
 .extra .campo { display: flex; align-items: center; gap: 8px; }
 .extra .campo input { width: 96px; min-height: 44px; }
 .extra .marca { font-size: .9375rem; }
+/* Escolha do tema */
+.tema { border: 0; padding: 0; min-width: 0; }
+.tema legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.tema > div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--leve); border-radius: 8px; }
+.tema label { position: relative; display: grid; place-items: center; min-height: 44px; border-radius: 6px; cursor: pointer; }
+.tema input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.tema label:has(:checked) { background: var(--acao); color: var(--na-acao); font-weight: 600; }
+.tema label:has(:focus-visible) { outline: 3px solid var(--tinta); outline-offset: 2px; }
 .fecho { position: sticky; bottom: 0; background: var(--fundo); margin: 0 -20px; padding: 10px 20px 0; display: grid; gap: 10px; }
 .erro { color: var(--erro); }
 .erro:empty { display: none; }
