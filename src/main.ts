@@ -63,15 +63,23 @@ const abertas = (c: Conta) => c.partes.filter((p) => ehParte(c, p) && !p.pago &&
 
 function avisar(texto: string) {
   aviso.textContent = texto
-  aviso.hidePopover()
-  aviso.showPopover() // fica acima da folha aberta
+  // Popover fica acima da folha aberta. iPhones antes do iOS 17 não têm; neles o aviso aparece quando a folha fecha.
+  const mostrar = (sim: boolean) => (!aviso.showPopover ? (aviso.hidden = !sim) : sim ? aviso.showPopover() : aviso.hidePopover())
+  mostrar(false)
+  mostrar(true)
   clearTimeout(Number(aviso.dataset.t))
-  aviso.dataset.t = String(setTimeout(() => aviso.hidePopover(), 5000))
+  aviso.dataset.t = String(setTimeout(() => mostrar(false), 5000))
 }
 
 function receber(novo: Estado) {
   // Respostas podem chegar fora de ordem.
   if (estado && novo.versao < estado.versao) return
+  // Nada mudou: não redesenha, para não tirar o foco nem perder um toque no meio. Só o céu anda.
+  if (estado?.versao === novo.versao && desenhadoEm === hoje()) {
+    const astro = app.querySelector('.astro')
+    if (astro) astro.outerHTML = ceu()
+    return
+  }
   estado = novo
   desenhar()
   redesenharFolha?.()
@@ -107,7 +115,7 @@ async function fazer(funcao: string, args: object, certo?: string) {
 }
 
 function semRede(e: Error) {
-  app.innerHTML = `<main><div class="vazio"><h1>Sem conexão</h1><p>${h(e.message)}</p><p class="suave">O app continua tentando sozinho.</p>
+  app.innerHTML = `<header><h1>Sem conexão</h1>${ceu()}</header><main><div class="vazio"><p>${h(e.message)}</p><p class="suave">O app continua tentando sozinho.</p>
     <button class="botao" data-acao="recarregar">Tentar de novo</button></div></main>`
 }
 
@@ -135,7 +143,10 @@ function entrada(erro = '') {
 
 // ---------- Tela principal ----------
 
+let desenhadoEm = ''
 function desenhar() {
+  desenhadoEm = hoje()
+  const focado = app.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined
   const e = estado!
   const p = eu()
   const saldo = p.saldo
@@ -153,6 +164,11 @@ function desenhar() {
     <nav><div>${(['minhas', 'acerto', 'contas', 'pessoas'] as const).map(botaoAba).join('')}</div></nav>
     <main>${aba === 'minhas' ? abaMinhas(e) : aba === 'acerto' ? abaAcerto(e) : aba === 'contas' ? abaContas(e) : abaPessoas(e)}</main>
     ${e.pessoas.length > 1 ? '<div class="nova"><button class="botao" data-acao="nova-conta">Nova conta</button></div>' : ''}`
+  if (!focado) return
+  // Devolve o foco ao mesmo botão, para quem navega por teclado ou leitor de tela.
+  const chave = (el: HTMLElement) => JSON.stringify({ ...el.dataset, em: el.tagName === 'SUMMARY' && el.parentElement!.dataset.conta })
+  const alvo = chave(focado)
+  ;[...app.querySelectorAll<HTMLElement>('button, summary')].find((el) => chave(el) === alvo)?.focus({ preventScroll: true })
 }
 
 /** Contas abertas na aba Minhas, para continuarem abertas quando a tela é redesenhada. */
